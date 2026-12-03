@@ -79,6 +79,8 @@ function addDeviceData(dev, data) {
 
 
 
+
+
 app.get('/devices', function(req, res) {
     console.log(req.body);
     let resObj = [];
