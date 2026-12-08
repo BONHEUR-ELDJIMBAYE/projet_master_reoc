@@ -1,11 +1,9 @@
 FROM node:18-alpine
 
-RUN apk add --update --no-cache \
-        bash tcpdump iperf busybox-extras iproute2 iputils
+RUN apk add --update --no-cache bash tcpdump iperf busybox-extras iproute2 iputils
 
 WORKDIR /app
-COPY gateway.js device.js start.sh /app/
-RUN chmod +x /app/start.sh
-RUN npm install express systeminformation yargs
+COPY gateway.js device.js /app/
+RUN npm install express systeminformation yargs request
 
 CMD /bin/bash

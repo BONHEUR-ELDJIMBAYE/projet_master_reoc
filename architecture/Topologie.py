@@ -24,6 +24,7 @@
 # acknowledge the contributions of their colleagues of the SONATA
 # partner consortium (www.sonata-nfv.eu).
 import logging
+import time
 from mininet.log import setLogLevel
 from emuvim.dcemulator.net import DCNetwork
 from emuvim.api.rest.rest_api_endpoint import RestApiEndpoint
@@ -41,6 +42,25 @@ logging.getLogger('api.openstack.heat').setLevel(logging.DEBUG)
 logging.getLogger('api.openstack.heat.parser').setLevel(logging.DEBUG)
 logging.getLogger('api.openstack.glance').setLevel(logging.DEBUG)
 logging.getLogger('api.openstack.helper').setLevel(logging.DEBUG)
+
+# Configuration des adresses et ports
+SERVER_IP, SERVER_PORT = "10.0.0.11", 8080
+APP_IP = "10.0.0.12"
+GWI_IP, GWI_PORT = "10.0.0.20", 8181
+GWF1_IP, GWF1_PORT = "10.0.0.30", 8282
+DEVICE1_IP, DEVICE1_PORT = "10.0.0.31", 9001
+GWF2_IP, GWF2_PORT = "10.0.0.40", 8282
+DEVICE2_IP, DEVICE2_PORT = "10.0.0.41", 9001
+GWF3_IP, GWF3_PORT = "10.0.0.50", 8282
+DEVICE3_IP, DEVICE3_PORT = "10.0.0.51", 9001
+
+DEVICE_PERIOD = 3000
+APP_PERIOD = 5000
+
+#permet de demarrer une commande dans un conteneur et d'écrire sa sortie dans un fichier de log en arrière-plan
+def start_background(node, command, log_name):
+    """Lance une commande dans le conteneur et écrit sa sortie dans un fichier."""
+    node.cmd("{} > /tmp/{}.log 2>&1 &".format(command, log_name))
 
 
 def create_topology():
@@ -61,14 +81,18 @@ def create_topology():
     #info('*** Adding docker containers\n')
     
     #la zone du ou  il ya l'application et le serveur
-    zone_client = net.addDocker('host1', ip='10.0.0.10', dimage='ubuntu:trusty')
+    serveur = net.addDocker('Serveur', ip=SERVER_IP, dimage='zone-client:latest')
+    application = net.addDocker('App', ip=APP_IP, dimage='zone-client:latest')
     #le container gatewaye intermédiare
-    gateway_intermediaire = net.addDocker('host1', ip='10.0.0.10', dimage='ubuntu:trusty')
+    gateway_intermediaire = net.addDocker('GI', ip=GWI_IP, dimage='gi:latest')
 
-    #les zones ou il ya les capteurs, chauqe zone à un capteur
-    zone1 = net.addDocker('host1', ip='10.0.0.10', dimage='ubuntu:trusty')
-    zone2 = net.addDocker('host2', ip='10.0.0.20', dimage='ubuntu:trusty')
-    zone3 = net.addDocker('host3', ip='10.0.0.30', dimage='sdci_host:node')
+    #les zones ou il ya les capteurs, chaque zone à un capteur
+    gwf1 = net.addDocker('gwf1', ip=GWF1_IP, dimage='zone:latest')
+    device1 = net.addDocker('device1', ip=DEVICE1_IP, dimage='zone:latest')
+    gwf2 = net.addDocker('gwf2', ip=GWF2_IP, dimage='zone:latest')
+    device2 = net.addDocker('device2', ip=DEVICE2_IP, dimage='zone:latest')
+    gwf3 = net.addDocker('gwf3', ip=GWF3_IP, dimage='zone:latest')
+    device3 = net.addDocker('device3', ip=DEVICE3_IP, dimage='zone:latest')
 
     
 
@@ -77,18 +101,96 @@ def create_topology():
     s2 = net.addSwitch('s2')
 
     #info('*** Creating links\n')
-    net.addLink(zone_client, s1)
+    net.addLink(application, serveur)
+    net.addLink(serveur, s1)
     net.addLink(s1, gateway_intermediaire)
     net.addLink(s1, s2)
-    net.addLink(s2, zone1)
-    net.addLink(s2, zone2)
-    net.addLink(s2, zone3)
-    
-    ##lancer les .sh ici
-    #lancement script pour la zone_client
-    #lancement script pour les zones
+    net.addLink(s2, gwf1)
+    net.addLink(s2, gwf2)
+    net.addLink(s2, gwf3)
+    net.addLink(gwf1, device1)
+    net.addLink(gwf2, device2)
+    net.addLink(gwf3, device3)
+
+
 
     net.start()
+
+    # Serveur
+    start_background(
+        serveur,
+        "node /app/server.js --local_ip {} --local_port {} --local_name srv"
+        .format(SERVER_IP, SERVER_PORT),
+        "server"
+    )
+    time.sleep(3)  # wait a bit for the server to start
+    # Gateway intermédiaire, enfant du serveur
+    start_background(
+        gateway_intermediaire,
+        "node /app/gateway.js --local_ip {} --local_port {} "
+        "--local_name gwi --remote_ip {} --remote_port {} --remote_name srv"
+        .format(GWI_IP, GWI_PORT, SERVER_IP, SERVER_PORT),
+        "gwi"
+    )
+    time.sleep(3)  # wait a bit for the gateway to start
+    # Gateways de zone, enfants de la gateway intermédiaire
+    gateways = [
+        (gwf1, GWF1_IP, GWF1_PORT, "gwf1"),
+        (gwf2, GWF2_IP, GWF2_PORT, "gwf2"),
+        (gwf3, GWF3_IP, GWF3_PORT, "gwf3"),
+    ]
+
+    for gateway, gateway_ip, gateway_port, gateway_name in gateways:
+        start_background(
+            gateway,
+            "node /app/gateway.js --local_ip {} --local_port {} "
+            "--local_name {} --remote_ip {} --remote_port {} "
+            "--remote_name gwi"
+            .format(
+                gateway_ip, gateway_port, gateway_name,
+                GWI_IP, GWI_PORT
+            ),
+            gateway_name
+        )
+        time.sleep(2)  # wait a bit for the gateway to start
+
+    # Devices, chacun relié à sa gateway de zone
+    devices = [
+        (device1, DEVICE1_IP, DEVICE1_PORT, "device1",
+         gwf1, GWF1_IP, GWF1_PORT, "gwf1"),
+        (device2, DEVICE2_IP, DEVICE2_PORT, "device2",
+         gwf2, GWF2_IP, GWF2_PORT, "gwf2"),
+        (device3, DEVICE3_IP, DEVICE3_PORT, "device3",
+         gwf3, GWF3_IP, GWF3_PORT, "gwf3"),
+    ]
+
+    for (device, device_ip, device_port, device_name,
+         gateway, gateway_ip, gateway_port, gateway_name) in devices:
+        start_background(
+            device,
+            "node /app/device.js --local_ip {} --local_port {} "
+            "--local_name {} --remote_ip {} --remote_port {} "
+            "--remote_name {} --send_period {}"
+            .format(
+                device_ip, device_port, device_name,
+                gateway_ip, gateway_port, gateway_name, DEVICE_PERIOD
+            ),
+            device_name
+        )
+
+        time.sleep(DEVICE_PERIOD / 1000 + 1)
+
+    # Une application par device, toutes interrogent le serveur.
+        # Une application qui interroge device1
+    start_background(
+        application,
+        "node /app/application.js --remote_ip {} --remote_port {} "
+        "--device_name device1 --send_period {}"
+        .format(SERVER_IP, SERVER_PORT, APP_PERIOD),
+        "application"
+    )
+
+
     net.CLI()
     # when the user types exit in the CLI, we stop the emulator
     net.stop()
