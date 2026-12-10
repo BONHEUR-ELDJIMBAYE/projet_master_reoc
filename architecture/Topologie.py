@@ -43,16 +43,21 @@ logging.getLogger('api.openstack.heat.parser').setLevel(logging.DEBUG)
 logging.getLogger('api.openstack.glance').setLevel(logging.DEBUG)
 logging.getLogger('api.openstack.helper').setLevel(logging.DEBUG)
 
-# Configuration des adresses et ports
-SERVER_IP, SERVER_PORT = "10.0.0.11", 8080
-APP_IP = "10.0.0.12"
+# Coeur partage : Serveur, GI et GWF sur les deux switches.
+SERVER_CORE_IP, SERVER_PORT = "10.0.0.11", 8080
 GWI_IP, GWI_PORT = "10.0.0.20", 8181
 GWF1_IP, GWF1_PORT = "10.0.0.30", 8282
-DEVICE1_IP, DEVICE1_PORT = "10.0.0.31", 9001
 GWF2_IP, GWF2_PORT = "10.0.0.40", 8282
-DEVICE2_IP, DEVICE2_PORT = "10.0.0.41", 9001
 GWF3_IP, GWF3_PORT = "10.0.0.50", 8282
-DEVICE3_IP, DEVICE3_PORT = "10.0.0.51", 9001
+
+# Reseau App-Serveur.
+SERVER_APP_IP = "10.0.1.1"
+APP_IP = "10.0.1.2"
+
+# Un reseau distinct pour chaque paire GWF-device.
+GWF1_DEVICE_IP, DEVICE1_IP, DEVICE1_PORT = "10.0.11.1", "10.0.11.2", 9001
+GWF2_DEVICE_IP, DEVICE2_IP, DEVICE2_PORT = "10.0.12.1", "10.0.12.2", 9001
+GWF3_DEVICE_IP, DEVICE3_IP, DEVICE3_PORT = "10.0.13.1", "10.0.13.2", 9001
 
 DEVICE_PERIOD = 3000
 APP_PERIOD = 5000
@@ -81,18 +86,22 @@ def create_topology():
     #info('*** Adding docker containers\n')
     
     #la zone du ou  il ya l'application et le serveur
-    serveur = net.addDocker('Serveur', ip=SERVER_IP, dimage='zone-client:latest')
-    application = net.addDocker('App', ip=APP_IP, dimage='zone-client:latest')
-    #le container gatewaye intermédiare
-    gateway_intermediaire = net.addDocker('GI', ip=GWI_IP, dimage='gi:latest')
+    serveur = net.addDocker(
+        'Serveur', ip=SERVER_CORE_IP + "/24", dimage='zone-client:latest')
+    application = net.addDocker(
+        'App', ip=APP_IP + "/24", dimage='zone-client:latest')
+    gateway_intermediaire = net.addDocker(
+        'GI', ip=GWI_IP + "/24", dimage='gi:latest')
 
-    #les zones ou il ya les capteurs, chaque zone à un capteur
-    gwf1 = net.addDocker('gwf1', ip=GWF1_IP, dimage='zone:latest')
-    device1 = net.addDocker('device1', ip=DEVICE1_IP, dimage='zone:latest')
-    gwf2 = net.addDocker('gwf2', ip=GWF2_IP, dimage='zone:latest')
-    device2 = net.addDocker('device2', ip=DEVICE2_IP, dimage='zone:latest')
-    gwf3 = net.addDocker('gwf3', ip=GWF3_IP, dimage='zone:latest')
-    device3 = net.addDocker('device3', ip=DEVICE3_IP, dimage='zone:latest')
+    gwf1 = net.addDocker('gwf1', ip=GWF1_IP + "/24", dimage='zone:latest')
+    device1 = net.addDocker(
+        'device1', ip=DEVICE1_IP + "/24", dimage='zone:latest')
+    gwf2 = net.addDocker('gwf2', ip=GWF2_IP + "/24", dimage='zone:latest')
+    device2 = net.addDocker(
+        'device2', ip=DEVICE2_IP + "/24", dimage='zone:latest')
+    gwf3 = net.addDocker('gwf3', ip=GWF3_IP + "/24", dimage='zone:latest')
+    device3 = net.addDocker(
+        'device3', ip=DEVICE3_IP + "/24", dimage='zone:latest')
 
     
 
@@ -100,17 +109,37 @@ def create_topology():
     s1 = net.addSwitch('s1')
     s2 = net.addSwitch('s2')
 
-    #info('*** Creating links\n')
-    net.addLink(application, serveur)
-    net.addLink(serveur, s1)
-    net.addLink(s1, gateway_intermediaire)
+    # Les IP sont explicites pour eviter les adresses automatiques en doublon.
+    # eth0 du serveur et des GWF rejoint le coeur.
+    net.addLink(serveur, s1, params1={"ip": SERVER_CORE_IP + "/24"})
+    net.addLink(
+        application,
+        serveur,
+        params1={"ip": APP_IP + "/24"},
+        params2={"ip": SERVER_APP_IP + "/24"}
+    )
+    net.addLink(s1, gateway_intermediaire, params2={"ip": GWI_IP + "/24"})
     net.addLink(s1, s2)
-    net.addLink(s2, gwf1)
-    net.addLink(s2, gwf2)
-    net.addLink(s2, gwf3)
-    net.addLink(gwf1, device1)
-    net.addLink(gwf2, device2)
-    net.addLink(gwf3, device3)
+    net.addLink(s2, gwf1, params2={"ip": GWF1_IP + "/24"})
+    net.addLink(s2, gwf2, params2={"ip": GWF2_IP + "/24"})
+    net.addLink(s2, gwf3, params2={"ip": GWF3_IP + "/24"})
+
+    # eth1 de chaque GWF rejoint le sous-reseau de son device.
+    net.addLink(
+        gwf1, device1,
+        params1={"ip": GWF1_DEVICE_IP + "/24"},
+        params2={"ip": DEVICE1_IP + "/24"}
+    )
+    net.addLink(
+        gwf2, device2,
+        params1={"ip": GWF2_DEVICE_IP + "/24"},
+        params2={"ip": DEVICE2_IP + "/24"}
+    )
+    net.addLink(
+        gwf3, device3,
+        params1={"ip": GWF3_DEVICE_IP + "/24"},
+        params2={"ip": DEVICE3_IP + "/24"}
+    )
 
 
 
@@ -120,7 +149,7 @@ def create_topology():
     start_background(
         serveur,
         "node /app/server.js --local_ip {} --local_port {} --local_name srv"
-        .format(SERVER_IP, SERVER_PORT),
+        .format(SERVER_CORE_IP, SERVER_PORT),
         "server"
     )
     time.sleep(3)  # wait a bit for the server to start
@@ -129,7 +158,7 @@ def create_topology():
         gateway_intermediaire,
         "node /app/gateway.js --local_ip {} --local_port {} "
         "--local_name gwi --remote_ip {} --remote_port {} --remote_name srv"
-        .format(GWI_IP, GWI_PORT, SERVER_IP, SERVER_PORT),
+        .format(GWI_IP, GWI_PORT, SERVER_CORE_IP, SERVER_PORT),
         "gwi"
     )
     time.sleep(3)  # wait a bit for the gateway to start
@@ -157,15 +186,15 @@ def create_topology():
     # Devices, chacun relié à sa gateway de zone
     devices = [
         (device1, DEVICE1_IP, DEVICE1_PORT, "device1",
-         gwf1, GWF1_IP, GWF1_PORT, "gwf1"),
+         GWF1_DEVICE_IP, GWF1_PORT, "gwf1"),
         (device2, DEVICE2_IP, DEVICE2_PORT, "device2",
-         gwf2, GWF2_IP, GWF2_PORT, "gwf2"),
+         GWF2_DEVICE_IP, GWF2_PORT, "gwf2"),
         (device3, DEVICE3_IP, DEVICE3_PORT, "device3",
-         gwf3, GWF3_IP, GWF3_PORT, "gwf3"),
+         GWF3_DEVICE_IP, GWF3_PORT, "gwf3"),
     ]
 
     for (device, device_ip, device_port, device_name,
-         gateway, gateway_ip, gateway_port, gateway_name) in devices:
+         gateway_ip, gateway_port, gateway_name) in devices:
         start_background(
             device,
             "node /app/device.js --local_ip {} --local_port {} "
@@ -186,7 +215,7 @@ def create_topology():
         application,
         "node /app/application.js --remote_ip {} --remote_port {} "
         "--device_name device1 --send_period {}"
-        .format(SERVER_IP, SERVER_PORT, APP_PERIOD),
+        .format(SERVER_APP_IP, SERVER_PORT, APP_PERIOD),
         "application"
     )
 

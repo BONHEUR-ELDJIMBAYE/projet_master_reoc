@@ -1,0 +1,52 @@
+PLAN D'ADRESSAGE IP - projet_reoc
+=================================
+
+Masque des sous-reseaux : /24 (255.255.255.0)
+
+1. Reseau coeur - 10.0.0.0/24
+   Raccorde a s1 et s2.
+
+   Serveur - Serveur-eth0 : 10.0.0.11
+   GI      - GI-eth0      : 10.0.0.20
+   gwf1    - gwf1-eth0    : 10.0.0.30
+   gwf2    - gwf2-eth0    : 10.0.0.40
+   gwf3    - gwf3-eth0    : 10.0.0.50
+
+2. Reseau App-Serveur - 10.0.1.0/24
+   App connectee directement au Serveur.
+
+   Serveur - Serveur-eth1 : 10.0.1.1
+   App     - App-eth0     : 10.0.1.2
+
+3. Reseau gwf1-device1 - 10.0.11.0/24
+
+   gwf1    - gwf1-eth1    : 10.0.11.1
+   device1 - device1-eth0 : 10.0.11.2
+
+4. Reseau gwf2-device2 - 10.0.12.0/24
+
+   gwf2    - gwf2-eth1    : 10.0.12.1
+   device2 - device2-eth0 : 10.0.12.2
+
+5. Reseau gwf3-device3 - 10.0.13.0/24
+
+   gwf3    - gwf3-eth1    : 10.0.13.1
+   device3 - device3-eth0 : 10.0.13.2
+
+Ports des services
+------------------
+
+Serveur HTTP : 8080
+GI           : 8181
+GWF1/GWF2/GWF3: 8282
+Devices      : 9001
+REST API     : 5001 sur 0.0.0.0
+OpenStack API: 6001 sur 0.0.0.0
+
+Les switches s1 et s2 n'ont pas d'adresse IP definie dans Topologie.py.
+0.0.0.0 signifie que l'API ecoute sur toutes les interfaces disponibles;
+ce n'est pas une adresse IP attribuee a un equipement.
+
+Les adresses du reseau Docker par defaut (souvent 172.17.0.0/16) sont
+attribuees automatiquement par Docker et ne font pas partie de ce plan.
+Il n'y a pas de routage IP entre les sous-reseaux ci-dessus.
